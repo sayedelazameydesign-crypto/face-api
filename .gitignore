@@ -1,7 +1,37 @@
+# Python publisher
 __pycache__/
 *.py[cod]
 *.db
-.env
 .venv/
 venv/
+
+# Node storefront
+**/node_modules/
+**/.pnpm-store/
+**/dist/
+**/build/
+**/coverage/
+*.tsbuildinfo
+
+# Secrets and local environment files
+**/.env
+**/.env.*
+!**/.env.example
+
+# Runtime logs, caches, editor and OS files
+**/.manus-logs/
+**/.cache/
 *.log
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local data and generated artifacts
+*.sqlite
+*.sqlite3
+*.pid
+*.seed
+*.tgz
