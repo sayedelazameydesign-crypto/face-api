@@ -1,3 +1,5 @@
+from typing import Optional
+
 import httpx
 
 from app.config import Settings
@@ -39,6 +41,7 @@ class MetaPagesPublisher(BasePublisher):
                 body = response.json() if response.content else {}
                 ext_id = str(body.get("id") or f"meta_{post.id}")
                 return PublishResult(success=True, external_post_id=ext_id)
+            # لا نعرض جسم الاستجابة كاملاً لتجنّب تسريب أي بيانات حساسة
             return PublishResult(
                 success=False,
                 error_message=f"فشل النشر عبر Meta Graph API (HTTP {response.status_code}).",

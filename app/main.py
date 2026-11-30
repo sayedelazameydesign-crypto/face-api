@@ -1,7 +1,9 @@
+import hashlib
+import hmac
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
@@ -10,9 +12,46 @@ from app.database import PostRepository
 from app.models import CreatePostRequest, PostRecord, PostStatus
 from app.publishers import get_publisher
 
-app = FastAPI(title="Store Facebook Publisher", version="1.0.0")
+app = FastAPI(title="Store Facebook Publisher", version="1.1.0")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 repo = PostRepository(settings.database_url)
+
+
+def _tokens_match(provided: str, configured: str) -> bool:
+    """مقارنة مقاومة لهجمات التوقيت حتى للقيم غير ASCII."""
+    return hmac.compare_digest(
+        hashlib.sha256(provided.encode("utf-8")).digest(),
+        hashlib.sha256(configured.encode("utf-8")).digest(),
+    )
+
+
+def require_admin(
+    x_admin_token: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    """بوابة حماية عمليات الكتابة: إنشاء/اعتماد/رفض/نشر.
+
+    - ADMIN_TOKEN غير مضبوط → 503 (لا نشر على الإطلاق حتى تُكوَّن المصادقة).
+    - رمز مفقود أو خاطئ → 401.
+    """
+    configured = settings.admin_token.strip()
+    if not configured:
+        raise HTTPException(
+            status_code=503,
+            detail="العمليات معطّلة: لم يتم ضبط ADMIN_TOKEN في بيئة التشغيل.",
+        )
+
+    provided: Optional[str] = None
+    if x_admin_token and x_admin_token.strip():
+        provided = x_admin_token.strip()
+    elif authorization and authorization.startswith("Bearer "):
+        provided = authorization[len("Bearer "):].strip()
+
+    if not provided or not _tokens_match(provided, configured):
+        raise HTTPException(
+            status_code=401,
+            detail="رمز الإدارة مفقود أو غير صحيح.",
+        )
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -25,17 +64,25 @@ def dashboard(request: Request) -> HTMLResponse:
             "posts": posts,
             "dry_run": settings.dry_run,
             "default_provider": settings.default_provider,
+            "auth_enabled": settings.auth_enabled,
         },
     )
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "dry_run": settings.dry_run}
+    return {
+        "status": "ok",
+        "dry_run": settings.dry_run,
+        "auth_enabled": settings.auth_enabled,
+    }
 
 
 @app.post("/api/posts", response_model=PostRecord, status_code=201)
-def create_post_draft(payload: CreatePostRequest) -> PostRecord:
+def create_post_draft(
+    payload: CreatePostRequest,
+    _: None = Depends(require_admin),
+) -> PostRecord:
     return repo.create_draft(payload)
 
 
@@ -45,7 +92,10 @@ def list_all_posts() -> List[PostRecord]:
 
 
 @app.post("/api/posts/{post_id}/approve", response_model=PostRecord)
-def approve_post(post_id: int) -> PostRecord:
+def approve_post(
+    post_id: int,
+    _: None = Depends(require_admin),
+) -> PostRecord:
     post = repo.get_by_id(post_id)
     if not post:
         raise HTTPException(status_code=404, detail="المنشور غير موجود.")
@@ -57,7 +107,10 @@ def approve_post(post_id: int) -> PostRecord:
 
 
 @app.post("/api/posts/{post_id}/reject", response_model=PostRecord)
-def reject_post(post_id: int) -> PostRecord:
+def reject_post(
+    post_id: int,
+    _: None = Depends(require_admin),
+) -> PostRecord:
     post = repo.get_by_id(post_id)
     if not post:
         raise HTTPException(status_code=404, detail="المنشور غير موجود.")
@@ -67,7 +120,10 @@ def reject_post(post_id: int) -> PostRecord:
 
 
 @app.post("/api/posts/{post_id}/publish", response_model=PostRecord)
-async def publish_approved_post(post_id: int) -> PostRecord:
+async def publish_approved_post(
+    post_id: int,
+    _: None = Depends(require_admin),
+) -> PostRecord:
     post = repo.get_by_id(post_id)
     if not post:
         raise HTTPException(status_code=404, detail="المنشور غير موجود.")
