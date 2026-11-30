@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>إدارة واعتماد منشورات المتجر لفيسبوك</title>
+  <style>
+    body { font-family: Tahoma, Arial, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+    .container { max-width: 960px; margin: auto; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+    input, textarea, select, button { width: 100%; padding: 10px; margin-top: 6px; margin-bottom: 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; box-sizing: border-box; }
+    button { cursor: pointer; font-weight: bold; }
+    .btn-primary { background: #2563eb; border: none; }
+    .btn-approve { background: #16a34a; border: none; width: auto; padding: 8px 14px; margin: 0 4px; }
+    .btn-reject { background: #dc2626; border: none; width: auto; padding: 8px 14px; margin: 0 4px; }
+    .btn-publish { background: #0284c7; border: none; width: auto; padding: 8px 14px; margin: 0 4px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #334155; }
+    pre { white-space: pre-wrap; background: #0f172a; padding: 10px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>منصة تجهيز واعتماد منشورات المتجر لصفحة فيسبوك</h2>
+    <div class="card">
+      <strong>وضع التشغيل الحالي:</strong>
+      <span class="badge">{{ "محاكاة آمنة (DRY_RUN=true)" if dry_run else "نشر فعلي (DRY_RUN=false)" }}</span>
+      <span class="badge">المزود الافتراضي: {{ default_provider }}</span>
+    </div>
+
+    <div class="card">
+      <h3>إنشاء مسودة منشور (تحتاج موافقتك قبل النشر)</h3>
+      <form id="postForm">
+        <label>اسم المتجر</label>
+        <input type="text" id="store_name" required placeholder="مثال: متجر سيليا للأزياء" />
+
+        <label>اسم المنتج أو العرض</label>
+        <input type="text" id="product_title" required placeholder="مثال: تشكيلة الشتاء الجديدة" />
+
+        <label>مزود النشر</label>
+        <select id="provider">
+          <option value="onepost_rapidapi">OnePost عبر RapidAPI</option>
+          <option value="meta_pages">Meta Pages API (الرسمي)</option>
+        </select>
+
+        <label>رابط المتجر</label>
+        <input type="url" id="store_url" required placeholder="https://example-store.com/product/1" />
+
+        <label>رابط الصورة (اختياري)</label>
+        <input type="url" id="image_url" placeholder="https://example-store.com/images/banner.jpg" />
+
+        <label>نص المنشور للمراجعة</label>
+        <textarea id="message" rows="4" required placeholder="اكتب نص المنشور الذي ستراجعه وتوافق عليه قبل النشر..."></textarea>
+
+        <button type="submit" class="btn-primary">حفظ كمسودة بانتظار الموافقة</button>
+      </form>
+    </div>
+
+    <div id="postsList">
+      {% for post in posts %}
+      <div class="card">
+        <div>
+          <strong>#{{ post.id }} — {{ post.store_name }} ({{ post.product_title }})</strong>
+          <span class="badge">{{ post.status }}</span>
+          <span class="badge">{{ post.provider }}</span>
+        </div>
+        <pre>{{ post.message }}</pre>
+        {% if post.external_post_id %}
+        <div>معرف النشر: <code>{{ post.external_post_id }}</code></div>
+        {% endif %}
+        {% if post.error_message %}
+        <div style="color:#f87171;">{{ post.error_message }}</div>
+        {% endif %}
+        <div style="margin-top:10px;">
+          {% if post.status == "pending_approval" %}
+          <button class="btn-approve" onclick="act({{ post.id }}, 'approve')">موافقة على النص</button>
+          <button class="btn-reject" onclick="act({{ post.id }}, 'reject')">رفض</button>
+          {% elif post.status == "approved" %}
+          <button class="btn-publish" onclick="act({{ post.id }}, 'publish')">تنفيذ النشر الآن</button>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <script>
+    document.getElementById("postForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        store_name: document.getElementById("store_name").value,
+        product_title: document.getElementById("product_title").value,
+        provider: document.getElementById("provider").value,
+        store_url: document.getElementById("store_url").value,
+        image_url: document.getElementById("image_url").value || null,
+        message: document.getElementById("message").value
+      };
+      const res = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (res.ok) location.reload();
+      else alert("تعذر حفظ المسودة، تحقق من صحة البيانات.");
+    });
+
+    async function act(id, action) {
+      const res = await fetch(`/api/posts/${id}/${action}`, { method: "POST" });
+      if (res.ok) location.reload();
+      else {
+        const err = await res.json();
+        alert(err.detail || "حدث خطأ أثناء تنفيذ العملية.");
+      }
+    }
+  </script>
+</body>
+</html>
