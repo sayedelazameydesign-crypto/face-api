@@ -15,6 +15,8 @@
     .btn-reject { background: #dc2626; border: none; width: auto; padding: 8px 14px; margin: 0 4px; }
     .btn-publish { background: #0284c7; border: none; width: auto; padding: 8px 14px; margin: 0 4px; }
     .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #334155; }
+    .badge.ok { background: #14532d; }
+    .badge.warn { background: #7c2d12; }
     pre { white-space: pre-wrap; background: #0f172a; padding: 10px; border-radius: 6px; }
   </style>
 </head>
@@ -25,6 +27,14 @@
       <strong>وضع التشغيل الحالي:</strong>
       <span class="badge">{{ "محاكاة آمنة (DRY_RUN=true)" if dry_run else "نشر فعلي (DRY_RUN=false)" }}</span>
       <span class="badge">المزود الافتراضي: {{ default_provider }}</span>
+      <span class="badge {{ 'ok' if auth_enabled else 'warn' }}">
+        {{ "مصادقة مفعّلة" if auth_enabled else "المصادقة غير مفعّلة — عمليات الكتابة معطّلة (503)" }}
+      </span>
+    </div>
+
+    <div class="card">
+      <label>رمز الإدارة (ADMIN_TOKEN) — مطلوب لجميع عمليات الحفظ والنشر</label>
+      <input type="password" id="admin_token" placeholder="الصق رمز الإدارة هنا (يُحفظ في هذه الجلسة فقط)" autocomplete="off" />
     </div>
 
     <div class="card">
@@ -84,6 +94,18 @@
   </div>
 
   <script>
+    function authHeaders() {
+      return { "Content-Type": "application/json", "X-Admin-Token": document.getElementById("admin_token").value };
+    }
+
+    function handleAuthError(res) {
+      if (res.status === 401 || res.status === 503) {
+        alert("عملية مرفوضة: تأكد من إدخال رمز الإدارة الصحيح (ADMIN_TOKEN) وأنه مضبوط في بيئة التشغيل.");
+        return true;
+      }
+      return false;
+    }
+
     document.getElementById("postForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const body = {
@@ -96,17 +118,17 @@
       };
       const res = await fetch("/api/posts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify(body)
       });
       if (res.ok) location.reload();
-      else alert("تعذر حفظ المسودة، تحقق من صحة البيانات.");
+      else if (!handleAuthError(res)) alert("تعذر حفظ المسودة، تحقق من صحة البيانات.");
     });
 
     async function act(id, action) {
-      const res = await fetch(`/api/posts/${id}/${action}`, { method: "POST" });
+      const res = await fetch(`/api/posts/${id}/${action}`, { method: "POST", headers: authHeaders() });
       if (res.ok) location.reload();
-      else {
+      else if (!handleAuthError(res)) {
         const err = await res.json();
         alert(err.detail || "حدث خطأ أثناء تنفيذ العملية.");
       }

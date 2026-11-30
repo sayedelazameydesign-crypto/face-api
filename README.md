@@ -10,10 +10,13 @@
 ## المزايا
 
 - **فصل صارف بين التجهيز والنشر:** لا يُنشر أي محتوى إلا بعد موافقة صريحة (`pending_approval` → `approved` → `published`).
+- **مصادقة إلزامية على عمليات الكتابة:** إنشاء/اعتماد/رفض/نشر تتطلب رمز `ADMIN_TOKEN` (رأس `X-Admin-Token` أو `Authorization: Bearer`). بدون الرمز → `401`؛ وبغير ضبطه أصلاً → `503` (آمن افتراضياً).
 - **آمن افتراضياً:** `DRY_RUN=true` في وضع التطوير، وكل الأسرار في متغيرات البيئة (`.env`) خارج الكود وخارج Git.
+- **تكامل OnePost مطابق للتوثيق الرسمي:** المسار الثلاثي `GET authorized_pages` → `POST posts` (مسودة) → `POST posts/{id}/publish` عبر `onepost1.p.rapidapi.com`.
 - **واجهة ويب خفيفة** بالعربية (RTL) لإنشاء المسودات ومراجعة النص والاعتماد أو الرفض أو تنفيذ النشر.
 - **API موحد** للاستخدام البرمجي أو الربط لاحقاً بأتمتة متجرك.
-- **اختبارات آلية** تتحقق من منع النشر قبل الموافقة ومن نجاح الدورة بعد الموافقة.
+- **اختبارات آلية (6 اختبارات):** بوابة الموافقة، المصادقة (401/503)، ومسار OnePost الثلاثي مع صفحة غير مفوّضة ووضع المحاكاة.
+- **GitHub Actions CI:** تشغيل الاختبارات تلقائياً عند كل push/PR.
 
 ## بنية المشروع
 
@@ -66,10 +69,23 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ثم افتح [http://127.0.0.1:8000](http://127.0.0.1:8000) لإنشاء المسودات ومراجعة النص والاعتماد قبل النشر.
 
-### 3) تفعيل النشر الفعلي بعد التحقق
+### 3) تفعيل المصادقة (إلزامي لعمليات الكتابة)
 
-- في `.env` اضبط `DRY_RUN=false`.
-- إذا اخترت **OnePost عبر RapidAPI**: ضع `RAPIDAPI_KEY` و `ONEPOST_PAGE_ID` وتأكد من endpoint المنشور وفق اشتراكك الفعلي في RapidAPI.
+```bash
+# وليد رمز إدارة قوي:
+python -c "import secrets;print(secrets.token_urlsafe(32))"
+# ضع الناتج في .env كـ: ADMIN_TOKEN=...
+```
+
+بدون `ADMIN_TOKEN` مضبوط تُرفض عمليات الكتابة بـ `503`، وبوجوده يلزم إرساله في كل طلب كتابة عبر `X-Admin-Token` أو `Authorization: Bearer <token>`.
+
+### 4) تفعيل النشر الفعلي بعد التحقق
+
+- في `.env` اضبط `DRY_RUN=false` **و** `ADMIN_TOKEN` بقيمة قوية.
+- إذا اخترت **OnePost عبر RapidAPI** (المسار الموثّق [على RapidAPI](https://rapidapi.com/onepost/api/onepost1/tutorials/post-with-facebook-&-instagram)):
+  1. أكمل **Sign in with Facebook** على واجهة OnePost لتحصل على AuthorizedPage.
+  2. ضع `RAPIDAPI_KEY` و `ONEPOST_SECRET_KEY` (الـ secret_key في رابط الطلب) و `ONEPOST_PAGE_ID` (المعرّف الرقمي لـ AuthorizedPage مثل `11`).
+  3. النشر يتبع تلقائياً: جلب الصفحات → إنشاء مسودة → نشرها.
 - إذا اخترت **Meta Pages API**: ضع `META_PAGE_ID` و `META_PAGE_ACCESS_TOKEN` بصلاحيات الصفحة المناسبة.
 
 ## واجهة API
@@ -77,12 +93,19 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 | الطريقة | المسار | الوصف |
 | --- | --- | --- |
 | `GET` | `/` | لوحة التحكم (واجهة ويب) |
-| `GET` | `/health` | فحص صحة الخدمة ووضع التشغيل |
-| `POST` | `/api/posts` | إنشاء مسودة منشور بانتظار الموافقة |
-| `GET` | `/api/posts` | قائمة جميع المنشورات |
-| `POST` | `/api/posts/{id}/approve` | اعتماد نص المنشور |
-| `POST` | `/api/posts/{id}/reject` | رفض المنشور |
-| `POST` | `/api/posts/{id}/publish` | تنفيذ النشر — **يتطلب حالة `approved` فقط** |
+| `GET` | `/health` | فحص صحة الخدمة ووضع التشغيل وحالة المصادقة |
+| `POST` | `/api/posts` | إنشاء مسودة منشور بانتظار الموافقة — **يتطلب مصادقة** |
+| `GET` | `/api/posts` | قائمة جميع المنشورات (قراءة فقط) |
+| `POST` | `/api/posts/{id}/approve` | اعتماد نص المنشور — **يتطلب مصادقة** |
+| `POST` | `/api/posts/{id}/reject` | رفض المنشور — **يتطلب مصادقة** |
+| `POST` | `/api/posts/{id}/publish` | تنفيذ النشر — **يتطلب مصادقة وحالة `approved`** |
+
+مثال على طلب كتابة:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/posts/1/publish \
+  -H "X-Admin-Token: $ADMIN_TOKEN"
+```
 
 ## نماذج البيانات
 
@@ -93,11 +116,13 @@ PostStatus:   pending_approval | approved | rejected | published | failed
 
 ## الأمان وحماية الأسرار
 
-- جميع المفاتيح (`RAPIDAPI_KEY`، `META_PAGE_ACCESS_TOKEN`) تُقرأ من متغيرات البيئة فقط ولا تُطبع في الاستجابات أو تُحفظ في الكود أو المستودع.
+- **المصادقة قبل أي كتابة:** كل من `/api/posts` (إنشاء)، `approve`، `reject`، `publish` محمية بـ `require_admin` — الاعتماد على بوابة الموافقة وحدها لا يكفي لأنها لا تتحقق من هوية المستدعي.
+- **آمن افتراضياً:** `ADMIN_TOKEN` فارغ = `503` على كل عمليات الكتابة (لا نشر على الإطلاق)، ومقارنته مقاومة لهجمات التوقيت.
+- جميع المفاتيح (`RAPIDAPI_KEY`، `ONEPOST_SECRET_KEY`، `META_PAGE_ACCESS_TOKEN`) تُقرأ من متغيرات البيئة فقط ولا تُطبع في الاستجابات أو تُحفظ في الكود أو المستودع.
 - ملف `.env` مُدرج في `.gitignore` ولا يُرفع إلى Git إطلاقاً.
 - على GitHub: استخدم **Settings → Secrets and variables → Actions** (GitHub Secrets) عند النشر الآلي، وضع القيم هناك فقط.
 - التحقق من المدخلات عبر Pydantic (`HttpUrl` وقيود الأطوال) يمنع الروابط غير الصالحة والنصوص الفارغة.
-- بوابة النشر تمنع صراحةً أي محاولة نشر لمسودة في حالة `pending_approval` أو `rejected`.
+- بوابة النشر تمنع صراحةً أي محاولة نشر لمسودة في حالة `pending_approval` أو `rejected` (رغم المصادقة).
 
 ## رفع المشروع إلى GitHub
 
@@ -116,11 +141,14 @@ git push -u origin main
 pytest -q
 ```
 
-الاختبار الأساسي يتحقق من:
+الاختبارات (6) تتحقق من:
 
-1. إنشاء مسودة بحالة `pending_approval`.
-2. فشل محاولة النشر قبل الموافقة (HTTP 400).
-3. نجاح الدورة بعد الموافقة مع معرف نشر محاكاة (`dryrun_onepost_...`).
+1. إنشاء مسودة بحالة `pending_approval` وفشل النشر قبل الموافقة (HTTP 400).
+2. نجاح الدورة بعد الموافقة مع معرف نشر محاكاة (`dryrun_onepost_...`).
+3. رفض عمليات الكتابة بلا رمز أو برمز خاطئ (401)، وقبول `X-Admin-Token` و`Bearer`.
+4. تعطيل الكتابة بـ 503 عند عدم ضبط `ADMIN_TOKEN`.
+5. مطابقة مسار OnePost للتوثيق: `authorized_pages` → `posts` → `posts/{id}/publish`.
+6. رفض النشر لصفحة غير مفوّضة، وغياب أي شبكة في وضع المحاكاة.
 
 ## إمكانيات تطوير لاحقة (اختيارية)
 
