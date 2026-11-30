@@ -23,9 +23,8 @@
 ## بنية المشروع
 
 ```text
-store-fb-publisher/
+publisher/
 ├── .env.example
-├── .gitignore
 ├── requirements.txt
 ├── README.md
 ├── app/
@@ -33,7 +32,8 @@ store-fb-publisher/
 │   ├── config.py
 │   ├── database.py
 │   ├── models.py
-│   ├── onepost_setup.py
+│   ├── onepost_setup.py        # CLI: ربط Facebook عبر OnePost
+│   ├── product_import.py       # CLI: استيراد منتجات JSON/CSV → مسودات
 │   ├── publishers/
 │   │   ├── __init__.py
 │   │   ├── base.py
@@ -43,7 +43,10 @@ store-fb-publisher/
 │   └── templates/
 │       └── index.html
 └── tests/
-    └── test_publisher_flow.py
+    ├── test_publisher_flow.py
+    ├── test_onepost_flow.py
+    ├── test_onepost_setup.py
+    └── test_product_import.py
 ```
 
 ## المتطلبات
@@ -141,13 +144,55 @@ git remote add origin <رابط_مستودع_GitHub_الخاص_بك>
 git push -u origin main
 ```
 
+## استيراد المنتجات من JSON/CSV (CLI)
+
+تولّد مسودات تلقائياً من ملف منتجات — **دون نشر مباشر**؛ كل صف صالح يصبح مسودة `pending_approval` تخضع لبوابة الموافقة نفسها:
+
+```bash
+# من مجلد publisher/
+python -m app.product_import products.json --store-name "اسم متجرك"
+python -m app.product_import products.csv --store-name "اسم متجرك" --dry-run   # تحقق فقط
+python -m app.product_import products.json --store-name "..." --provider meta_pages
+```
+
+**صيغة JSON** (يدعم أيضاً `{"products": [...]}` و CSV بنفس الأعمدة):
+
+```json
+[
+  {
+    "product_title": "عبوة قهوة مختصة",
+    "description": "قهوة عربية فاخرة للضيافة",
+    "price": 120,
+    "store_url": "https://example-store.com/p/1",
+    "image_url": "https://example-store.com/img/1.jpg",
+    "provider": "onepost_rapidapi"
+  }
+]
+```
+
+| الحقل | إلزامي | ملاحظات |
+| --- | --- | --- |
+| `product_title` | ✅ | اسم المنتج |
+| `description` | ✅ | يصبح نص المنشور (+ سطر `السعر:` عند وجود `price`) |
+| `store_url` | ✅ | رابط المنتج — يُضاف تلقائياً للرسالة |
+| `price` | ❌ | رقم أو نص |
+| `image_url` | ❌ | رابط صورة |
+| `provider` | ❌ | `onepost_rapidapi` أو `meta_pages` (يتجاوز `DEFAULT_PROVIDER`) |
+| `store_name` | ❌ | يُعوَّض بـ `--store-name` |
+
+**قواعد السلوك:**
+- الصفوف التالفة (حقل ناقص/رابط غير صالح) **تُتخطى مع تقرير بالصف والسبب** — لا انهيار للملف كله.
+- أكواد الخروج: `0` نجاح · `1` خطأ ملف (غير موجود/صيغة/JSON تالف) · `2` استيراد جزئي.
+- رسائل الخطأ تعرض **اسم الملف فقط** دون مسارات حساسة.
+- `--dry-run` يتحقق دون كتابة أي شيء.
+
 ## الاختبارات
 
 ```bash
 pytest -q
 ```
 
-الاختبارات الآلية تتحقق من:
+الاختبارات الآلية (28) تتحقق من:
 
 1. إنشاء مسودة بحالة `pending_approval` وفشل النشر قبل الموافقة (HTTP 400).
 2. نجاح الدورة بعد الموافقة مع معرف نشر محاكاة (`dryrun_onepost_...`).
@@ -155,8 +200,9 @@ pytest -q
 4. تعطيل الكتابة بـ 503 عند عدم ضبط `ADMIN_TOKEN`.
 5. مطابقة مسار OnePost للتوثيق: `authorized_pages` → `posts` → `posts/{id}/publish`.
 6. رفض النشر لصفحة غير مفوّضة، وغياب أي شبكة في وضع المحاكاة.
+7. قراءة JSON/CSV، تخطي الصفوف التالفة، `dry-run` بلا كتابة، وأكواد خروج CLI، وعدم كشف المسارات الحساسة.
 
 ## إمكانيات تطوير لاحقة (اختيارية)
 
-- ربط مباشر ببيانات منتجات المتجر (JSON/CSV أو قاعدة بيانات) لتوليد المسودات تلقائياً.
 - جدولة النشر (Scheduling) وواجهة مصادقة للمستخدمين.
+- ربط مباشر بقاعدة بيانات المتجر (بديل ملفات JSON/CSV).
