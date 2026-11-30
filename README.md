@@ -15,7 +15,7 @@
 - **تكامل OnePost مطابق للتوثيق الرسمي:** المسار الثلاثي `GET authorized_pages` → `POST posts` (مسودة) → `POST posts/{id}/publish` عبر `onepost1.p.rapidapi.com`.
 - **واجهة ويب خفيفة** بالعربية (RTL) لإنشاء المسودات ومراجعة النص والاعتماد أو الرفض أو تنفيذ النشر.
 - **API موحد** للاستخدام البرمجي أو الربط لاحقاً بأتمتة متجرك.
-- **اختبارات آلية (6 اختبارات):** بوابة الموافقة، المصادقة (401/503)، ومسار OnePost الثلاثي مع صفحة غير مفوّضة ووضع المحاكاة.
+- **اختبارات آلية:** بوابة الموافقة، المصادقة، مسار النشر، وأداة تهيئة OnePost المحلية.
 - **GitHub Actions CI:** تشغيل الاختبارات تلقائياً عند كل push/PR.
 
 ## بنية المشروع
@@ -31,6 +31,7 @@ store-fb-publisher/
 │   ├── config.py
 │   ├── database.py
 │   ├── models.py
+│   ├── onepost_setup.py
 │   ├── publishers/
 │   │   ├── __init__.py
 │   │   ├── base.py
@@ -82,10 +83,13 @@ python -c "import secrets;print(secrets.token_urlsafe(32))"
 ### 4) تفعيل النشر الفعلي بعد التحقق
 
 - في `.env` اضبط `DRY_RUN=false` **و** `ADMIN_TOKEN` بقيمة قوية.
-- إذا اخترت **OnePost عبر RapidAPI** (المسار الموثّق [على RapidAPI](https://rapidapi.com/onepost/api/onepost1/tutorials/post-with-facebook-&-instagram)):
-  1. أكمل **Sign in with Facebook** على واجهة OnePost لتحصل على AuthorizedPage.
-  2. ضع `RAPIDAPI_KEY` و `ONEPOST_SECRET_KEY` (الـ secret_key في رابط الطلب) و `ONEPOST_PAGE_ID` (المعرّف الرقمي لـ AuthorizedPage مثل `11`).
-  3. النشر يتبع تلقائياً: جلب الصفحات → إنشاء مسودة → نشرها.
+- إذا اخترت **OnePost عبر RapidAPI**:
+  1. جهّز حساب OnePost API ومفتاح RapidAPI، وأنشئ تطبيقاً في Meta for Developers. اتبع [دليل OnePost لتسجيل الدخول عبر Facebook](https://rapidapi.com/onepost/api/onepost1/tutorials/sign-in-with-facebook) وأضف `https://api.getonepost.com/users/auth/facebook/callback` كعنوان OAuth المسموح في تطبيق Meta.
+  2. ضع `RAPIDAPI_KEY` و`ONEPOST_SECRET_KEY` و`ONEPOST_FACEBOOK_APP_ID` و`ONEPOST_FACEBOOK_APP_SECRET` في `.env` المحلي فقط. لذلك لا يقتصر الإعداد على المتغيرات الأربع المذكورة سابقاً.
+  3. شغّل `python -m app.onepost_setup start-facebook-auth`، ثم افتح الرابط الذي يعرضه البرنامج وسجّل الدخول إلى Facebook بنفسك. لا يفتح CLI الرابط تلقائياً ما لم تضف `--open-browser`.
+  4. بعد الموافقة، شغّل `python -m app.onepost_setup list-pages` واختر معرّف صفحة Facebook الظاهر وضعه في `ONEPOST_PAGE_ID`.
+  5. أبقِ `DRY_RUN=true` حتى تراجع الإعداد. النشر يتبع: التحقق من الصفحة → إنشاء مسودة → نشرها.
+- بيانات `app.onepost.fr` لا تُفترض تلقائياً أنها بيانات OnePost API؛ يستخدم CLI بيانات اعتماد OnePost/RapidAPI المخصصة لهذا الـAPI.
 - إذا اخترت **Meta Pages API**: ضع `META_PAGE_ID` و `META_PAGE_ACCESS_TOKEN` بصلاحيات الصفحة المناسبة.
 
 ## واجهة API
@@ -141,7 +145,7 @@ git push -u origin main
 pytest -q
 ```
 
-الاختبارات (6) تتحقق من:
+الاختبارات الآلية تتحقق من:
 
 1. إنشاء مسودة بحالة `pending_approval` وفشل النشر قبل الموافقة (HTTP 400).
 2. نجاح الدورة بعد الموافقة مع معرف نشر محاكاة (`dryrun_onepost_...`).
@@ -152,6 +156,5 @@ pytest -q
 
 ## إمكانيات تطوير لاحقة (اختيارية)
 
-- أداة سطر أوامر (CLI) لإنشاء المسودات من الطرفية.
 - ربط مباشر ببيانات منتجات المتجر (JSON/CSV أو قاعدة بيانات) لتوليد المسودات تلقائياً.
 - جدولة النشر (Scheduling) وواجهة مصادقة للمستخدمين.

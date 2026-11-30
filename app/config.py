@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     onepost_secret_key: str = ""
     onepost_page_id: str = ""
 
+    # بيانات تطبيق Meta اللازمة لإنشاء Providers::Facebook عبر OnePost.
+    onepost_facebook_app_id: str = ""
+    onepost_facebook_app_secret: str = ""
+
     # إعدادات Meta Pages API الرسمية
     meta_page_id: str = ""
     meta_page_access_token: str = ""
