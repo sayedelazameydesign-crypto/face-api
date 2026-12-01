@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     meta_page_access_token: str = ""
     meta_graph_version: str = "v21.0"
 
+    # إعدادات توليد المحتوى عبر LLM (متوافق مع OpenAI-compatible / Manus).
+    # اترك الرابط/المفتاح فارغين لتفعيل وضع المحاكاة الآمن (قالب حتمي دون شبكة).
+    llm_api_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
+    # مجلد المهارات (SKILL.md). عند تشغيل الخدمة من publisher/ اضبطه على ../skills
+    skills_dir: str = "skills"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

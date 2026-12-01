@@ -1,4 +1,6 @@
 import { ENV } from "./env";
+import { buildSkillSystemPrompt, loadSkill } from "./skills";
+import type { Skill } from "./skills";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -451,3 +453,51 @@ export async function listLLMModels(): Promise<ModelsResponse> {
 
   return (await response.json()) as ModelsResponse;
 }
+
+// ---------------------------------------------------------------------------
+// تكامل مهارات «مصنع المهارات» (SKILL.md) مع طبقة LLM.
+// يبني prompt النظام من المهارة ويستدعي النموذج بنفس آلية invokeLLM.
+// ---------------------------------------------------------------------------
+
+export interface InvokeSkillParams {
+  /** اسم المهارة (مجلد داخل skills/). */
+  skill: string;
+  /** نص المستخدم/المدخلات (بيانات المنتج، رسالة واتساب، إلخ). */
+  user: string;
+  /** مسار مجلد المهارات (تجاوز الافتراضي). */
+  skillsDir?: string;
+  model?: string;
+  maxTokens?: number;
+  /** نص إضافي يُلحق بـ prompt النظام. */
+  extras?: string;
+}
+
+/**
+ * يستدعي النموذج عبر مهارة محددة. يقرأ SKILL.md، يبني prompt النظام، ويعيد النص.
+ * يستخدم نفس ضوابط invokeLLM (بما فيها التراجع الأسي عند الأخطاء).
+ */
+export async function invokeSkill(params: InvokeSkillParams): Promise<string> {
+  const skill: Skill = loadSkill(params.skill, params.skillsDir);
+  const system = buildSkillSystemPrompt(skill, params.extras);
+
+  const result = await invokeLLM({
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: params.user },
+    ],
+    model: params.model,
+    maxTokens: params.maxTokens,
+  });
+
+  const content = result.choices[0]?.message?.content;
+  return typeof content === "string" ? content : "";
+}
+
+export {
+  buildSkillSystemPrompt,
+  listSkills,
+  loadSkill,
+  parseSkillFile,
+  skillsDir,
+  type Skill,
+} from "./skills";
