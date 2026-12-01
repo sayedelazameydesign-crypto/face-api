@@ -108,6 +108,35 @@ python -c "import secrets;print(secrets.token_urlsafe(32))"
 | `POST` | `/api/posts/{id}/approve` | اعتماد نص المنشور — **يتطلب مصادقة** |
 | `POST` | `/api/posts/{id}/reject` | رفض المنشور — **يتطلب مصادقة** |
 | `POST` | `/api/posts/{id}/publish` | تنفيذ النشر — **يتطلب مصادقة وحالة `approved`** |
+| `POST` | `/api/posts/generate` | توليد نص منشور من مهارة `SKILL.md` ومسودة `pending_approval` — **يتطلب مصادقة** |
+
+### توليد المنشورات من مهارات «مصنع المهارات»
+
+المستودع يضم مجلد `skills/` (في جذر monorepo) يحوي مهارات قابلة لإعادة الاستخدام
+بصيغة `SKILL.md` (اسم/وصف/دور/خطوات/شكل مخرجات/ممنوعات/طلبات اختبار)، وفق منهجية
+«مصنع مهارات الذكاء الاصطناعي». الخدمة تقرأ المهارة وتحقنها في LLM لتوليد نص
+المنشور، ثم تنشئ **مسودة `pending_approval`** تخضع لبوابة الموافقة نفسها (لا نشر
+تلقائي).
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/posts/generate \
+  -H "X-Admin-Token: $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "store_name": "العزامي",
+    "product_title": "عبوة قهوة مختصة",
+    "description": "قهوة عربية فاخرة للضيافة",
+    "price": "120",
+    "store_url": "https://store.example.com/p/1",
+    "skill": "facebook-post-writer"
+  }'
+```
+
+- المهارة الافتراضية `facebook-post-writer`؛ بدّل `skill` لأي مهارة في `skills/`.
+- **وضع المحاكاة الآمن:** إن لم يُضبط `LLM_API_URL`/`LLM_API_KEY` يُرجع التوليد
+  قالباً حتمياً دون شبكة (مناسب للاختبارات و`DRY_RUN`)، ويعود إليه تلقائياً عند فشل
+  أي استدعاء شبكي.
+- اضبط `SKILLS_DIR` (افتراضياً `../skills` عند التشغيل من `publisher/`) لمسار المهارات.
 
 مثال على طلب كتابة:
 

@@ -6,15 +6,29 @@ from typing import List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field, HttpUrl
 
 from app.config import settings
 from app.database import PostRepository
-from app.models import CreatePostRequest, PostRecord, PostStatus
+from app.llm_client import generate_post_text
+from app.models import CreatePostRequest, PostRecord, PostStatus, ProviderType
 from app.publishers import get_publisher
+from app.skills import load_skill
 
-app = FastAPI(title="Store Facebook Publisher", version="1.1.0")
+app = FastAPI(title="Store Facebook Publisher", version="1.2.0")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 repo = PostRepository(settings.database_url)
+
+
+class GeneratePostRequest(BaseModel):
+    store_name: str = Field(..., min_length=2, max_length=120)
+    product_title: str = Field(..., min_length=2, max_length=200)
+    description: str = Field("", max_length=2000)
+    price: Optional[str] = None
+    store_url: HttpUrl
+    image_url: Optional[HttpUrl] = None
+    provider: ProviderType = ProviderType.ONEPOST_RAPIDAPI
+    skill: str = "facebook-post-writer"
 
 
 def _tokens_match(provided: str, configured: str) -> bool:
@@ -84,6 +98,41 @@ def create_post_draft(
     _: None = Depends(require_admin),
 ) -> PostRecord:
     return repo.create_draft(payload)
+
+
+@app.post("/api/posts/generate", response_model=PostRecord, status_code=201)
+async def generate_post_draft(
+    payload: GeneratePostRequest,
+    _: None = Depends(require_admin),
+) -> PostRecord:
+    """يولّد نص منشور من مهارة (SKILL.md) ثم ينشئ مسودة pending_approval.
+
+    لا يُنشر تلقائياً؛ يمرّ حتماً ببوابة الموافقة (approve → publish) كبقية المسودات.
+    إن تعذّر LLM (أو لم يُضبط مفتاحه) يُرجع قالباً حتمياً آمناً دون شبكة.
+    """
+    try:
+        skill = load_skill(payload.skill, settings.skills_dir)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail=f"المهارة '{payload.skill}' غير موجودة في {settings.skills_dir}.",
+        )
+    product = {
+        "product_title": payload.product_title,
+        "description": payload.description,
+        "price": payload.price,
+        "store_url": str(payload.store_url),
+    }
+    generated = await generate_post_text(skill, product)
+    create = CreatePostRequest(
+        store_name=payload.store_name,
+        product_title=payload.product_title,
+        message=generated,
+        store_url=payload.store_url,
+        image_url=payload.image_url,
+        provider=payload.provider,
+    )
+    return repo.create_draft(create)
 
 
 @app.get("/api/posts", response_model=List[PostRecord])
