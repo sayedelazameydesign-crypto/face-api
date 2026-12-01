@@ -1,9 +1,11 @@
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.database import PostRepository
+from app.llm_client import resolve_chat_completions_url
 from app.main import app
 
 AUTH = {"X-Admin-Token": "test-secret-token"}
@@ -67,3 +69,81 @@ def test_generate_unknown_skill_rejected(tmp_path, monkeypatch):
     )
     assert res.status_code == 404  # المهارة غير موجودة → 404 واضح
     assert res.json()["detail"]
+
+
+def test_resolve_chat_completions_url_variants():
+    expected = "https://api.example.com/v1/chat/completions"
+    assert resolve_chat_completions_url("https://api.example.com") == expected
+    assert resolve_chat_completions_url("https://api.example.com/") == expected
+    assert resolve_chat_completions_url("https://api.example.com/v1") == expected
+    assert resolve_chat_completions_url("https://api.example.com/v1/") == expected
+    assert (
+        resolve_chat_completions_url("https://api.example.com/v1/chat/completions")
+        == expected
+    )
+
+
+def test_generate_approve_publish_cycle_with_llm_provider(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    monkeypatch.setattr(settings, "llm_api_url", "https://api.example.com")
+    monkeypatch.setattr(settings, "llm_api_key", "sk-test-only")
+
+    captured = {}
+
+    async def fake_post(self, url, *, headers=None, json=None, **kwargs):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["json"] = json
+        request = httpx.Request("POST", url)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "🔥 كروت شخصية مطفية 350 جرام — اطلبها الآن بسعر 450 ج.م!"
+                        }
+                    }
+                ]
+            },
+            request=request,
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    # 1) توليد المسودة عبر مزود LLM → تبقى pending_approval حتماً
+    gen = client.post(
+        "/api/posts/generate",
+        json=_payload(
+            product_title="كروت شخصية مطفية 350 جرام",
+            description="1000 كارت وجهين سلوفان مط",
+            price="450 ج.م",
+        ),
+        headers={"Authorization": "Bearer test-secret-token"},
+    )
+    assert gen.status_code == 201
+    post = gen.json()
+    post_id = post["id"]
+    assert post["status"] == "pending_approval"
+    assert "كروت شخصية مطفية 350 جرام" in post["message"]
+    assert captured["url"] == "https://api.example.com/v1/chat/completions"
+    assert captured["json"]["messages"][0]["role"] == "system"
+
+    # 2) منع النشر قبل الاعتماد حتى مع رمز الإدارة الصحيح
+    premature = client.post(f"/api/posts/{post_id}/publish", headers=AUTH)
+    assert premature.status_code == 400
+
+    # 3) منع الاعتماد بدون رمز الإدارة
+    assert client.post(f"/api/posts/{post_id}/approve").status_code == 401
+
+    # 4) اعتماد المسودة → approved
+    approved = client.post(f"/api/posts/{post_id}/approve", headers=AUTH)
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+
+    # 5) تنفيذ النشر في وضع DRY_RUN=true → published بمعرّف محاكاة آمن
+    published = client.post(f"/api/posts/{post_id}/publish", headers=AUTH)
+    assert published.status_code == 200
+    pub_data = published.json()
+    assert pub_data["status"] == "published"
+    assert pub_data["external_post_id"].startswith("dryrun_")

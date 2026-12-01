@@ -26,10 +26,29 @@ def _template_fallback(skill: Skill, product: dict) -> str:
     return "\n".join(lines)
 
 
+def resolve_chat_completions_url(raw_url: str) -> str:
+    """يطبع رابط المزوّد المتوافق مع OpenAI إلى مسار /chat/completions.
+
+    يقبل أياً من الصيغ الشائعة:
+    - جذر الخدمة: https://api.openai.com → .../v1/chat/completions
+    - مسار الإصدار: https://api.openai.com/v1 → .../v1/chat/completions
+    - المسار الكامل: .../chat/completions → يُستخدم كما هو
+    """
+    cleaned = raw_url.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    if cleaned.endswith("/v1"):
+        return f"{cleaned}/chat/completions"
+    return f"{cleaned}/v1/chat/completions"
+
+
 async def _call_llm(system: str, user: str) -> str:
+    endpoint = resolve_chat_completions_url(settings.llm_api_url)
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.post(
-            settings.llm_api_url,
+            endpoint,
             headers={
                 "Authorization": f"Bearer {settings.llm_api_key}",
                 "Content-Type": "application/json",
